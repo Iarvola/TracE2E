@@ -88,6 +88,9 @@ make docs
 
 A comprehensive demo showcasing distributed data flow tracking, consent management, and deletion cascade is available in the `demo/` directory. See [`demo/README.md`](demo/README.md) for complete documentation.
 
+For provenance and node-scaling experiments on physical machines, see the
+[cluster benchmark](benchmarks/cluster/README.md).
+
 ## Project Structure
 
 - **/proto**: Protocol buffer definitions for communication between components

@@ -10,6 +10,7 @@ prost.workspace = true
 tokio.workspace = true
 tonic.workspace = true
 trace2e_client = { path = "../trace2e_client" }
+rustix = { workspace = true, features = ["event", "net"] }
 
 [build-dependencies]
 tonic-build = { workspace = true }
@@ -17,3 +18,5 @@ tonic-build = { workspace = true }
 [dev-dependencies]
 clap = { workspace = true, features = ["derive"] }
 criterion.workspace = true
+trace2e_client = { path = "../trace2e_client", features = ["o2m"] }
+trace2e_core = { path = "../trace2e_core" }

@@ -47,7 +47,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let (m2m_service, p2m_service, o2m_service) = init_middleware(
         args.address.clone(),
-        None,
+        Some(100), // Max queue size
         args.consent_timeout,
         M2mGrpc::default(),
         !args.disable_resource_validation, // Enable validation unless disabled

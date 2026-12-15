@@ -97,13 +97,35 @@ pub fn io_request(fd: i32, flow: i32) -> Result<u128, Box<dyn std::error::Error>
             handle.block_on(client.p2m_io_request(request))
         }) {
             Ok(response) => Ok(response.into_inner().id),
-            Err(_) => Err(Box::new(std::io::Error::from(std::io::ErrorKind::PermissionDenied))),
+            Err(e) => {
+                eprintln!(
+                    "[trace2e_client::io_request] gRPC FAILED: code={:?}, message={}",
+                    e.code(),
+                    e.message()
+                );
+
+                Err(Box::new(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    format!("io_request failed: {:?}: {}", e.code(), e.message()),
+                )))
+            }
         }
     } else {
         let mut client = get_p2m_client();
         match TOKIO_RUNTIME.block_on(client.p2m_io_request(request)) {
             Ok(response) => Ok(response.into_inner().id),
-            Err(_) => Err(Box::new(std::io::Error::from(std::io::ErrorKind::PermissionDenied))),
+            Err(e) => {
+                eprintln!(
+                    "[trace2e_client::io_request] gRPC FAILED: code={:?}, message={}",
+                    e.code(),
+                    e.message()
+                );
+
+                Err(Box::new(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    format!("io_request failed: {:?}: {}", e.code(), e.message()),
+                )))
+            }
         }
     };
     result

@@ -123,7 +123,7 @@ impl<T> WaitingQueueService<T> {
             inner,
             waiting_queue: Arc::new(DashMap::new()),
             // If None, so the waiting queue is not used
-            max_retries: max_retries.unwrap_or_default(),
+            max_retries: max_retries.unwrap_or(1),
         }
     }
 
@@ -142,9 +142,12 @@ impl<T> WaitingQueueService<T> {
     async fn notify_waiting_queue(&self, resource: &Option<Resource>) {
         if let Some(resource) = resource
             && let Some(mut queue) = self.waiting_queue.get_mut(resource)
-            && let Some(tx) = queue.pop_front()
-        {
-            tx.send(()).unwrap();
+          {
+            while let Some(tx) = queue.pop_front() {
+                if tx.send(()).is_ok() {
+                    break;
+                }
+            }
         }
     }
 }
@@ -215,6 +218,10 @@ where
                     Err(e) => return Err(e),
                 }
             }
+            tracing::error!(
+                request = ?req,
+                "[sequencer] Reached maximum waiting queue retries"
+            );
             Err(TraceabilityError::ReachedMaxRetriesWaitingQueue)
         })
     }

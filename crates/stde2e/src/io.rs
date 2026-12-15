@@ -1,5 +1,24 @@
 use trace2e_client::p2m::{io_report, io_request};
 use trace2e_client::primitives::Flow;
+use std::os::fd::{AsFd, AsRawFd, RawFd};
+
+use rustix::{
+    event::{poll, PollFd, PollFlags},
+    io::{retry_on_intr, Result as RustixResult},
+    net::sockopt,
+};
+
+fn is_socket<F: AsFd>(fd: &F) -> bool {
+    sockopt::socket_type(fd).is_ok()
+}
+
+fn wait_until_readable<F: AsFd>(fd: &F) -> std::io::Result<()> {
+    let mut fds = [PollFd::new(fd, PollFlags::IN)];
+
+    retry_on_intr(|| poll(&mut fds, None))
+        .map(|_| ())
+        .map_err(std::io::Error::from)
+}
 
 pub struct BufReader<R>(std::io::BufReader<R>);
 
@@ -53,18 +72,30 @@ pub trait Read: std::io::Read {
     }
 }
 
-impl<R: std::io::Read + std::os::fd::AsRawFd> Read for R {
+impl<R: std::io::Read + std::os::fd::AsRawFd + std::os::fd::AsFd > Read for R {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        if let Ok(grant_id) = io_request(self.as_raw_fd(), Flow::Input.into()) {
-            let result = std::io::Read::read(self, buf);
-            io_report(self.as_raw_fd(), grant_id, result.is_ok())?;
-            result
-        } else {
-            Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied))
+        
+        let raw_fd = self.as_raw_fd();
+        if is_socket(self) {
+            wait_until_readable(self)?;
         }
+
+        let grant_id = io_request(raw_fd, Flow::Input.into())
+            .map_err(|_| std::io::Error::from(std::io::ErrorKind::PermissionDenied))?;
+
+        let result = std::io::Read::read(self, buf);
+        io_report(raw_fd, grant_id, result.is_ok())?;
+
+        result
     }
 
+
     fn read_vectored(&mut self, bufs: &mut [std::io::IoSliceMut<'_>]) -> std::io::Result<usize> {
+        let raw_fd = self.as_raw_fd();
+        //check
+        if is_socket(self) {
+            wait_until_readable(self)?;
+        }
         if let Ok(grant_id) = io_request(self.as_raw_fd(), Flow::Input.into()) {
             let result = std::io::Read::read_vectored(self, bufs);
             io_report(self.as_raw_fd(), grant_id, result.is_ok())?;
@@ -94,14 +125,23 @@ impl<R: std::io::Read + std::os::fd::AsRawFd> Read for R {
         }
     }
 
-    fn read_exact(&mut self, buf: &mut [u8]) -> std::io::Result<()> {
-        if let Ok(grant_id) = io_request(self.as_raw_fd(), Flow::Input.into()) {
-            let result = std::io::Read::read_exact(self, buf);
-            io_report(self.as_raw_fd(), grant_id, result.is_ok())?;
-            result
-        } else {
-            Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied))
+    fn read_exact(&mut self, mut buf: &mut [u8]) -> std::io::Result<()> {
+        while !buf.is_empty() {
+            match <Self as Read>::read(self, buf) {
+                Ok(0) => {
+                    return Err(std::io::ErrorKind::UnexpectedEof.into());
+                }
+                Ok(n) => {
+                    buf = &mut buf[n..];
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {
+                    continue;
+                }
+                Err(e) => return Err(e),
+            }
         }
+
+        Ok(())
     }
 }
 
@@ -144,6 +184,7 @@ impl<W: std::io::Write + std::os::fd::AsRawFd> Write for W {
         }
     }
 
+    // same as read
     fn write_vectored(&mut self, bufs: &[std::io::IoSlice<'_>]) -> std::io::Result<usize> {
         if let Ok(grant_id) = io_request(self.as_raw_fd(), Flow::Output.into()) {
             let result = std::io::Write::write_vectored(self, bufs);
@@ -154,6 +195,7 @@ impl<W: std::io::Write + std::os::fd::AsRawFd> Write for W {
         }
     }
 
+    // need buffer handling
     fn write_all(&mut self, buf: &[u8]) -> std::io::Result<()> {
         if let Ok(grant_id) = io_request(self.as_raw_fd(), Flow::Output.into()) {
             let result = std::io::Write::write_all(self, buf);
@@ -163,6 +205,8 @@ impl<W: std::io::Write + std::os::fd::AsRawFd> Write for W {
             Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied))
         }
     }
+
+    // need buffer handling
 
     fn write_fmt(&mut self, fmt: std::fmt::Arguments<'_>) -> std::io::Result<()> {
         if let Ok(grant_id) = io_request(self.as_raw_fd(), Flow::Output.into()) {
@@ -232,3 +276,5 @@ impl<R: ?Sized + std::io::Read + std::os::fd::AsRawFd> BufRead for std::io::BufR
         }
     }
 }
+
+

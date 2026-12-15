@@ -1,0 +1,27 @@
+{
+  "binary": "/home/user/trace2e/target/release/examples/cluster_bench",
+  "workdir": "/tmp",
+  "worker_revision": "replace-with-worker-commit-and-dirty-state",
+  "middleware_revision": "replace-with-middleware-commit-and-dirty-state",
+  "receiver": {
+    "host": "node-a",
+    "address": "192.0.2.10",
+    "interface": "eth0"
+  },
+  "sources": [
+    { "host": "node-b", "address": "192.0.2.11", "interface": "eth0" },
+    { "host": "node-c", "address": "192.0.2.12", "interface": "eth0" }
+  ],
+  "port": 19091,
+  "warmup": 10,
+  "samples": 100,
+  "repetitions": 3,
+  "timeout": 600,
+  "cases": [
+    { "sources": 0, "files": 0, "clients": 1 },
+    { "sources": 1, "files": 10, "clients": 1 },
+    { "sources": 1, "files": 100, "clients": 1 },
+    { "sources": 2, "files": 100, "clients": 1 },
+    { "sources": 2, "files": 100, "clients": 4 }
+  ]
+}

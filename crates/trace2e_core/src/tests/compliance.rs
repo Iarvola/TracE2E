@@ -266,3 +266,33 @@ async fn integration_o2m_remote_delete_policy_enforcement() {
         )])
     );
 }
+
+#[tokio::test]
+async fn integration_remote_stream_released_after_compliance_denial() {
+    crate::trace2e_tracing::init();
+    let ips = vec!["10.0.0.1".to_string(), "10.0.0.2".to_string()];
+    let mut middlewares =
+        spawn_loopback_middlewares(ips.clone()).await.into_iter().map(|(p2m, o2m)| {
+            (
+                ServiceBuilder::new()
+                    .layer(TimeoutLayer::new(Duration::from_millis(100)))
+                    .service(p2m),
+                o2m,
+            )
+        });
+
+    let (mut p2m_1, _) = middlewares.next().unwrap();
+    let (mut p2m_2, mut o2m_2) = middlewares.next().unwrap();
+
+    let stream1 = StreamMapping::new(1, 3, "10.0.0.1:1337", "10.0.0.2:1338");
+    let stream2 = StreamMapping::new(2, 3, "10.0.0.2:1338", "10.0.0.1:1337");
+    remote_enroll!(p2m_1, stream1);
+    remote_enroll!(p2m_2, stream2);
+
+    // The destination stream requires a higher integrity than the sender can provide
+    set_integrity!(o2m_2, stream2.stream(), 5);
+    assert_eq!(write_request!(p2m_1, stream1), u128::MAX);
+
+    // The denied flow must not leave the remote stream reserved
+    assert_ne!(read_request!(p2m_2, stream2), u128::MAX);
+}

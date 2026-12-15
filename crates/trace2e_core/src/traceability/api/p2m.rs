@@ -329,7 +329,13 @@ where
                                         .await
                                     {
                                         Ok(M2mResponse::DestinationPolicy(policy)) => Some(policy),
-                                        _ => None, // anyway, errors are handled later, but this may be improved
+                                        other => {
+                                            tracing::error!(
+                                                response = ?other,
+                                                "[p2m] GetDestinationPolicy failed"
+                                            );
+                                            None
+                                        }
                                     }
                                 } else {
                                     None
@@ -390,6 +396,7 @@ where
                                                     match m2m
                                                         .ready()
                                                         .await?
+                                                        // remote sources compliance check
                                                         .call(M2mRequest::CheckSourceCompliance {
                                                             sources: remote_references,
                                                             destination: (
@@ -738,4 +745,81 @@ mod tests {
             P2mResponse::Ack
         );
     }
+
+    fn stream_p2m<M>(m2m: M) -> P2mApiService<SequencerService, ProvenanceService, ComplianceService, M> {
+        P2mApiService::new(
+            SequencerService::default(),
+            ProvenanceService::default(),
+            ComplianceService::default(),
+            m2m,
+        )
+        .with_enrolled_resource(
+            1,
+            3,
+            Resource::new_process(1),
+            Resource::new_stream("10.0.0.1:1".to_string(), "10.0.0.2:2".to_string()),
+        )
+    }
+
+    #[tokio::test]
+    async fn unit_io_report_releases_flow_when_remote_update_fails() {
+        crate::trace2e_tracing::init();
+        let m2m = tower::service_fn(|req: M2mRequest| async move {
+            match req {
+                M2mRequest::GetDestinationPolicy(_) => Ok(M2mResponse::DestinationPolicy(
+                    crate::traceability::services::compliance::Policy::default(),
+                )),
+                M2mRequest::UpdateProvenance { .. } => Err(TraceabilityError::InternalTrace2eError),
+                _ => Ok(M2mResponse::Ack),
+            }
+        });
+        let mut p2m = stream_p2m(m2m);
+
+        let P2mResponse::Grant(flow_id) =
+            p2m.call(P2mRequest::IoRequest { pid: 1, fd: 3, output: true }).await.unwrap()
+        else {
+            panic!("Expected P2mResponse::Grant");
+        };
+        assert!(
+            p2m.call(P2mRequest::IoReport { pid: 1, fd: 3, grant_id: flow_id, result: true })
+                .await
+                .is_err()
+        );
+        // The local reservation must not leak after the failed report
+        assert!(matches!(
+            p2m.call(P2mRequest::IoRequest { pid: 1, fd: 3, output: true }).await,
+            Ok(P2mResponse::Grant(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn unit_io_request_releases_flow_when_destination_policy_query_fails() {
+        crate::trace2e_tracing::init();
+        let first_call = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let m2m = tower::service_fn(move |req: M2mRequest| {
+            let first_call = first_call.clone();
+            async move {
+                match req {
+                    M2mRequest::GetDestinationPolicy(_) => {
+                        if first_call.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                            Err(TraceabilityError::UnavailableDestination(Resource::None))
+                        } else {
+                            Ok(M2mResponse::DestinationPolicy(
+                                crate::traceability::services::compliance::Policy::default(),
+                            ))
+                        }
+                    }
+                    _ => Ok(M2mResponse::Ack),
+                }
+            }
+        });
+        let mut p2m = stream_p2m(m2m);
+
+        assert!(p2m.call(P2mRequest::IoRequest { pid: 1, fd: 3, output: true }).await.is_err());
+        assert!(matches!(
+            p2m.call(P2mRequest::IoRequest { pid: 1, fd: 3, output: true }).await,
+            Ok(P2mResponse::Grant(_))
+        ));
+    }
+
 }
